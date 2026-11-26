@@ -29,6 +29,21 @@ from ml.types import FrameResult
 
 log = get_logger("runner")
 
+
+def _open_capture(source: int | str):
+    """Open a camera or a video file. Windows live cameras use DirectShow."""
+    import sys
+
+    import cv2
+
+    if isinstance(source, int) and sys.platform == "win32":
+        cap = cv2.VideoCapture(source, cv2.CAP_DSHOW)
+        if cap.isOpened():
+            return cap
+        cap.release()
+    return cv2.VideoCapture(source)
+
+
 PipelineFactory = Callable[[AppConfig], "object"]  # returns AttentionPipeline-like
 
 
@@ -135,7 +150,7 @@ class PipelineRunner:
         factory = self._pipeline_factory or build_default_pipeline
         pipeline = factory(self.config)
 
-        cap = cv2.VideoCapture(source)
+        cap = _open_capture(source)
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video source: {source!r}")
         is_live = isinstance(source, int)

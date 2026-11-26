@@ -67,7 +67,7 @@ The six features below were implemented and checked in the local preview. `pnpm 
 
 ### Separate macOS controller
 
-The repository also includes [`hand-gesture-controller/`](hand-gesture-controller/README.md). It is a macOS program, started on its own, and the project owner tested it. It does not talk to the React app. It uses the camera, AppKit and Quartz overlays, and PyAutoGUI arrow keys to control the foreground window, such as a full-screen Audience display. Gestures cover fist lock and unlock, left and right waves for slides, and finger counts for laser, drawing, undo, and clear. Setup and the Camera and Accessibility permissions are in its own README.
+The repository also includes `hand-gesture-controller/`. It is a separate program, started on its own, and the project owner tested it. It does not talk to the React app. It uses the camera, and on macOS it uses AppKit and Quartz overlays plus PyAutoGUI arrow keys to control the foreground window, such as a full-screen Audience display. Gestures cover fist lock and unlock, left and right waves for slides, and finger counts for laser, drawing, undo, and clear. The start command is in the project README.
 
 ## 4. Q&A transition and capture
 

@@ -1,14 +1,19 @@
 import subprocess
+import sys
 import threading
 import time
 
 from collections import deque
 
-# AppKit must load before MediaPipe. The other order deadlocks dyld for
-# about a minute, so the terminal looks frozen and the window never appears.
 import pyautogui
-from src.preview_panel import PreviewPanel
-from src.screen_ink import ScreenInk
+
+# AppKit must load before MediaPipe on macOS. The other order deadlocks dyld
+# for about a minute, so the terminal looks frozen and the window never appears.
+if sys.platform == "darwin":
+    from src.preview_panel import PreviewPanel
+    from src.screen_ink import ScreenInk
+else:
+    from src.qt_overlay import PreviewPanel, ScreenInk, pump_events
 
 import cv2
 import mediapipe as mp
@@ -23,10 +28,32 @@ mp_hands = mp.solutions.hands
 mp_draw = mp.solutions.drawing_utils
 
 PREVIEW_W, PREVIEW_H = 420, 236
+# 0 is the first camera. Set this to 1 if the wrong camera opens.
+CAMERA_INDEX = 0
+
+
+def open_camera(index):
+    if sys.platform == "win32":
+        cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        if cap.isOpened():
+            return cap
+        cap.release()
+    cap = cv2.VideoCapture(index)
+    if not cap.isOpened():
+        raise SystemExit(
+            f"Could not open camera {index}. Close the other camera program, "
+            "or set CAMERA_INDEX in main.py to 1."
+        )
+    return cap
 
 
 def watch_slideshow(flag, stop):
     """A large PowerPoint window is not a slideshow. Ask the app itself."""
+    if sys.platform != "darwin":
+        # The audience browser is the slideshow. Two fingers stay the laser.
+        flag["on"] = True
+        stop.wait()
+        return
     script = """
     if application "Microsoft PowerPoint" is running then
       tell application "Microsoft PowerPoint"
@@ -89,7 +116,10 @@ def _presentation_bounds(presenting):
     Stick to the frontmost browser window, including one that has just gone
     fullscreen. A PowerPoint or Keynote show wins while it is playing.
     Coordinates are AppKit points: origin at the bottom-left.
+    On Windows and Linux the overlay covers the whole screen instead.
     """
+    if sys.platform != "darwin":
+        return None
     import os
 
     import Quartz
@@ -191,7 +221,7 @@ def main():
         min_tracking_confidence=0.75
     )
 
-    cap = cv2.VideoCapture(0)
+    cap = open_camera(CAMERA_INDEX)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
 
@@ -221,35 +251,48 @@ def main():
     stable_gesture = None
     gesture_start_time = 0
 
-    from AppKit import (
-        NSEvent,
-        NSEventMaskKeyDown,
-        NSEventModifierFlagCommand,
-        NSEventModifierFlagControl,
-        NSEventModifierFlagOption,
-    )
-    from Foundation import NSDate, NSDefaultRunLoopMode, NSRunLoop
-
     preview_panel = PreviewPanel(PREVIEW_W, PREVIEW_H)
     quit_flag = {"on": False}
-    modifier_mask = (
-        NSEventModifierFlagCommand
-        | NSEventModifierFlagControl
-        | NSEventModifierFlagOption
-    )
+    quit_monitors = []
+    if sys.platform == "darwin":
+        from AppKit import (
+            NSEvent,
+            NSEventMaskKeyDown,
+            NSEventModifierFlagCommand,
+            NSEventModifierFlagControl,
+            NSEventModifierFlagOption,
+        )
 
-    def on_quit_key(event):
-        chars = event.charactersIgnoringModifiers() or ""
-        if chars.lower() == "q" and (event.modifierFlags() & modifier_mask) == 0:
-            quit_flag["on"] = True
-        return event
+        modifier_mask = (
+            NSEventModifierFlagCommand
+            | NSEventModifierFlagControl
+            | NSEventModifierFlagOption
+        )
 
-    # Retain the monitors. A global monitor with no Python reference is dropped,
-    # and q would stop working once the camera window no longer takes focus.
-    quit_monitors = [
-        NSEvent.addLocalMonitorForEventsMatchingMask_handler_(NSEventMaskKeyDown, on_quit_key),
-        NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(NSEventMaskKeyDown, on_quit_key),
-    ]
+        def on_quit_key(event):
+            chars = event.charactersIgnoringModifiers() or ""
+            if chars.lower() == "q" and (event.modifierFlags() & modifier_mask) == 0:
+                quit_flag["on"] = True
+            return event
+
+        # Retain the monitors. A global monitor with no Python reference is dropped,
+        # and q would stop working once the camera window no longer takes focus.
+        quit_monitors = [
+            NSEvent.addLocalMonitorForEventsMatchingMask_handler_(NSEventMaskKeyDown, on_quit_key),
+            NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(NSEventMaskKeyDown, on_quit_key),
+        ]
+    else:
+        from pynput import keyboard
+
+        def on_press(key):
+            try:
+                if key.char and key.char.lower() == "q":
+                    quit_flag["on"] = True
+            except AttributeError:
+                pass
+
+        quit_monitors.append(keyboard.Listener(on_press=on_press))
+        quit_monitors[0].start()
     presenting_flag = {"on": False}
     stop_watch = threading.Event()
     threading.Thread(
@@ -277,6 +320,8 @@ def main():
             rgb.flags.writeable = True
 
             presenting = presenting_flag["on"]
+            stage = _presentation_bounds(presenting)
+            ink.place(stage)
 
             lm = None
             handedness = None
@@ -308,7 +353,7 @@ def main():
                     raw_static = "DRAW"
 
                 elif n == 2:
-                    raw_static = "LASER" if presenting else "POINTER"
+                    raw_static = "LASER"
 
                 elif n == 3:
                     raw_static = "UNDO"
@@ -440,11 +485,16 @@ def main():
                             (0, 255, 255), 2)
 
             preview_panel.show(preview)
-            preview_panel.place(_presentation_bounds(presenting))
-            NSRunLoop.currentRunLoop().runMode_beforeDate_(
-                NSDefaultRunLoopMode,
-                NSDate.dateWithTimeIntervalSinceNow_(0.001),
-            )
+            preview_panel.place(stage)
+            if sys.platform == "darwin":
+                from Foundation import NSDate, NSDefaultRunLoopMode, NSRunLoop
+
+                NSRunLoop.currentRunLoop().runMode_beforeDate_(
+                    NSDefaultRunLoopMode,
+                    NSDate.dateWithTimeIntervalSinceNow_(0.001),
+                )
+            else:
+                pump_events()
 
             if quit_flag["on"]:
                 break
@@ -456,6 +506,10 @@ def main():
     hands.close()
     preview_panel.close()
     ink.close()
+    for monitor in quit_monitors:
+        stop = getattr(monitor, "stop", None)
+        if stop is not None:
+            stop()
     del quit_monitors
 
 

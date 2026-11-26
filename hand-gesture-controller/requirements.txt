@@ -1,7 +1,11 @@
-# Runtime dependencies for the standalone macOS controller.
-numpy>=1.26
-opencv-python>=4.9
-mediapipe>=0.10.14
-PyAutoGUI>=0.9.54
-pyobjc-framework-Cocoa>=10.3
-pyobjc-framework-Quartz>=10.3
+# Python 3.12 only. MediaPipe 0.10.30 removed the hand-gesture API this
+# program uses. 0.10.21 is the last release that still installs on
+# 64-bit Windows, macOS, and 64-bit Linux.
+mediapipe==0.10.21
+numpy>=1.26,<2
+opencv-contrib-python>=4.9,<4.11
+PyAutoGUI==0.9.54
+pyobjc-framework-Cocoa>=10.3; sys_platform == "darwin"
+pyobjc-framework-Quartz>=10.3; sys_platform == "darwin"
+PySide6==6.10.1; sys_platform != "darwin"
+pynput==1.8.2; sys_platform != "darwin"

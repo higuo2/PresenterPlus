@@ -1,19 +1,34 @@
 import Quartz
 from AppKit import (
-    NSBezierPath,
+    NSApplication,
+    NSApplicationActivationPolicyAccessory,
     NSBackingStoreBuffered,
+    NSBezierPath,
     NSColor,
     NSMakeRect,
+    NSPanel,
     NSScreen,
-    NSScreenSaverWindowLevel,
     NSView,
-    NSWindow,
+    NSViewHeightSizable,
+    NSViewWidthSizable,
     NSWindowCollectionBehaviorCanJoinAllSpaces,
     NSWindowCollectionBehaviorFullScreenAuxiliary,
     NSWindowCollectionBehaviorIgnoresCycle,
     NSWindowCollectionBehaviorStationary,
     NSWindowStyleMaskBorderless,
+    NSWindowStyleMaskNonactivatingPanel,
 )
+
+# Same stack as the camera preview. A normal or screensaver-level window stays
+# on the desktop space, so strokes show on the desktop and disappear once
+# Chrome or Safari is fullscreen over the HTML slides.
+_BEHAVIOR = (
+    NSWindowCollectionBehaviorCanJoinAllSpaces
+    | NSWindowCollectionBehaviorFullScreenAuxiliary
+    | NSWindowCollectionBehaviorStationary
+    | NSWindowCollectionBehaviorIgnoresCycle
+)
+_LEVEL = Quartz.kCGMaximumWindowLevelKey
 
 _INK = []
 
@@ -29,7 +44,11 @@ class InkView(NSView):
 
 
 class ScreenInk:
-    """Transparent layer over the slideshow. Ink and the laser live here, not in the camera window."""
+    """Transparent layer over the browser or slideshow.
+
+    Ink and the laser live here, not in the camera window. The panel sits
+    above a fullscreen browser so strokes land on the HTML slides.
+    """
 
     def __init__(self):
         self.strokes = []
@@ -38,36 +57,71 @@ class ScreenInk:
         self._smooth = None
         self.view = None
         self.window = None
+        self._frame = None
         _INK.append(self)
         self._open()
 
     def _open(self):
+        NSApplication.sharedApplication().setActivationPolicy_(
+            NSApplicationActivationPolicyAccessory
+        )
         screen = NSScreen.mainScreen().frame()
-        self.window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+        style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        self.window = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
             screen,
-            NSWindowStyleMaskBorderless,
+            style,
             NSBackingStoreBuffered,
             False,
         )
         self.window.setOpaque_(False)
         self.window.setBackgroundColor_(NSColor.clearColor())
         self.window.setHasShadow_(False)
-        self.window.setLevel_(NSScreenSaverWindowLevel)
-        self.window.setIgnoresMouseEvents_(True)
+        self.window.setFloatingPanel_(True)
+        self.window.setBecomesKeyOnlyIfNeeded_(True)
         self.window.setHidesOnDeactivate_(False)
-        self.window.setCollectionBehavior_(
-            NSWindowCollectionBehaviorCanJoinAllSpaces
-            | NSWindowCollectionBehaviorFullScreenAuxiliary
-            | NSWindowCollectionBehaviorStationary
-            | NSWindowCollectionBehaviorIgnoresCycle
-        )
+        self.window.setIgnoresMouseEvents_(True)
+        self.window.setLevel_(Quartz.CGWindowLevelForKey(_LEVEL))
+        self.window.setCollectionBehavior_(_BEHAVIOR)
         self.view = InkView.alloc().initWithFrame_(
             NSMakeRect(0, 0, screen.size.width, screen.size.height)
         )
+        self.view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
         self.view.setWantsLayer_(True)
         self.view.layer().setOpaque_(False)
         self.view.layer().setBackgroundColor_(Quartz.CGColorCreateGenericRGB(0, 0, 0, 0))
         self.window.setContentView_(self.view)
+        self.place(None)
+
+    def place(self, area):
+        """Cover the front browser window. Fall back to the whole screen."""
+        if area is None:
+            screen = NSScreen.mainScreen().frame()
+            self._frame = (
+                float(screen.origin.x),
+                float(screen.origin.y),
+                float(screen.size.width),
+                float(screen.size.height),
+            )
+        else:
+            self._frame = tuple(float(value) for value in area)
+        self._raise()
+
+    def _raise(self):
+        if self.window is None or self._frame is None:
+            return
+        x, y, width, height = self._frame
+        frame = NSMakeRect(x, y, width, height)
+        current = self.window.frame()
+        moved = (
+            abs(float(current.origin.x) - x) > 0.5
+            or abs(float(current.origin.y) - y) > 0.5
+            or abs(float(current.size.width) - width) > 0.5
+            or abs(float(current.size.height) - height) > 0.5
+        )
+        if moved:
+            self.window.setFrame_display_(frame, False)
+        self.window.setLevel_(Quartz.CGWindowLevelForKey(_LEVEL))
+        self.window.setCollectionBehavior_(_BEHAVIOR)
         self.window.orderFrontRegardless()
 
     def _point(self, nx, ny):
@@ -120,6 +174,7 @@ class ScreenInk:
     def flush(self):
         if self.view is None:
             return
+        self._raise()
         self.view.setNeedsDisplay_(True)
         self.view.display()
 
